@@ -665,6 +665,17 @@ answer is unknown and AI Edit pastes as before. Twice now the very first copy
 in a freshly opened Chromium window caught nothing; repeated in the same
 window it worked every time (0.13 s).
 
+Paul often pressed Ctrl+A before the AI Edit key to rewrite a whole message.
+Now capture does that itself when nothing is selected and fcitx5 reports a
+focused text field: it presses Ctrl+A and copies again, which costs one more
+copy wait. Never in a terminal (Ctrl+A is the start of the line there), and
+never with the answer "no" or unknown: on a web page Ctrl+A selects the page,
+so that stays compose. Right then undoes the selection, so Esc does not leave
+the whole draft selected for the next keystroke to replace; the session marks
+it `whole`, and insert presses Ctrl+A again before the paste. Ctrl+A goes out
+only when the window is still the one captured from and the clipboard was
+cleared again: a late first copy would otherwise pass for the whole field.
+
 As built: letters act while the action list has the keyboard; Tab moves into
 the text field and back (Enter there is a new line, as in any text field;
 an earlier "Enter means done" felt wrong to Paul), and a paste

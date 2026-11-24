@@ -98,13 +98,20 @@ press() {
   case "$kind:$action" in
     terminal:copy) send_chord CTRL Insert ;;
     terminal:paste) send_chord SHIFT Insert ;;
+    terminal:select-all | terminal:deselect) return 1 ;;
     *:copy) send_chord CTRL C ;;
     *:paste) send_chord CTRL V ;;
+    *:select-all) send_chord CTRL A ;;
+    *:deselect) send_chord '' Right ;;
   esac
 }
 
 focus_window() {
   hyprctl dispatch "hl.dsp.focus({ window = 'address:$1' })" >/dev/null
+}
+
+still_active() {
+  [[ $(hyprctl activewindow -j 2>/dev/null | jq -r '.address // ""') == "$1" ]]
 }
 
 window_exists() {
@@ -223,14 +230,14 @@ focused_input() {
 # Writes the session from $CAPTURE; an empty capture is compose mode, which
 # has no window to paste into.
 write_session() {
-  local address="$1" kind="$2" editable="${3:-unknown}" source=selection
+  local address="$1" kind="$2" editable="${3:-unknown}" whole="${4:-false}" source=selection
   if [[ ! -s $CAPTURE ]]; then
-    source=compose address="" kind=none
+    source=compose address="" kind=none whole=false
     : >"$CAPTURE"
   fi
   jq -n --rawfile text "$CAPTURE" --arg source "$source" --arg address "$address" --arg kind "$kind" \
-    --arg editable "$editable" \
-    '{text: $text, source: $source, address: $address, editable: $editable,
+    --arg editable "$editable" --argjson whole "$whole" \
+    '{text: $text, source: $source, address: $address, editable: $editable, whole: $whole,
       xwayland: ($kind == "xwayland"), terminal: ($kind == "terminal")}' >"$SESSION.new" &&
     mv "$SESSION.new" "$SESSION"
   rm -f "$CAPTURE"
@@ -277,7 +284,7 @@ forget_capture() {
 # window with nothing selected would come back with some other window's text.
 capture() {
   mkdir -p "$STATE_DIR"
-  local window kind address editable=unknown copied=1
+  local window kind address editable=unknown copied=1 whole=false
   window=$(hyprctl activewindow -j 2>/dev/null)
   kind=$(window_kind <<<"$window")
   address=$(jq -r '.address // ""' <<<"$window" 2>/dev/null)
@@ -291,7 +298,22 @@ capture() {
     forget=$(mktemp -d "$STATE_DIR/forget.XXXXXX") || die "cannot write to $STATE_DIR"
     [[ -s $HISTORY ]] && cp "$HISTORY" "$forget/history.before"
     trap restore_clipboard EXIT
-    wl-copy --clear 9>&- && { copy_selection "$kind"; copied=$?; }
+    if wl-copy --clear 9>&-; then
+      copy_selection "$kind"
+      copied=$?
+      # Nothing selected in a text field: take the whole field. Outside one,
+      # Ctrl+A would select the page, so that stays compose. The selection
+      # is undone at once, so Esc leaves the field as it was; insert makes it
+      # again. The second clear keeps a late first copy from passing for the
+      # whole field.
+      if ((copied == 1)) && [[ $editable == yes ]] && still_active "$address" &&
+        [[ $(focused_input) == yes ]] && wl-copy --clear 9>&- && press select-all "$kind"; then
+        copy_selection "$kind"
+        copied=$?
+        press deselect "$kind"
+        whole=true
+      fi
+    fi
     restore_clipboard
     trap - EXIT
     ((copied == 2)) && notify-send -a "AI Edit" "AI Edit" "The selection is too large to rewrite." 2>/dev/null 9>&-
@@ -311,7 +333,7 @@ capture() {
       rm -rf "$forget"
     fi
   fi
-  write_session "$address" "$kind" "$editable"
+  write_session "$address" "$kind" "$editable" "$whole"
 }
 
 compose() {
@@ -410,12 +432,21 @@ insert() {
   sleep 0.25
   # Pasting into whatever has focus instead could put the text somewhere
   # else entirely.
-  if [[ $(hyprctl activewindow -j 2>/dev/null | jq -r '.address // ""') != "$address" ]]; then
+  if ! still_active "$address"; then
     rm -f "$SAVED_TYPE" "$SAVED_DATA" "$STATE_DIR/paste.txt"
     trap - EXIT
     insert_failed "The window did not get the focus back."
   fi
+  local whole
+  whole=$(jq -r '.whole' "$SESSION")
+  if [[ $whole == true ]] && ! press select-all "$kind"; then
+    press deselect "$kind"
+    rm -f "$SAVED_TYPE" "$SAVED_DATA" "$STATE_DIR/paste.txt"
+    trap - EXIT
+    insert_failed "The text field could not be selected."
+  fi
   if ! press paste "$kind"; then
+    [[ $whole == true ]] && press deselect "$kind"
     rm -f "$SAVED_TYPE" "$SAVED_DATA" "$STATE_DIR/paste.txt"
     trap - EXIT
     insert_failed "The paste key could not be sent."
@@ -726,6 +757,57 @@ selftest() {
     [[ $(focused_input) == unknown ]]
   )
   check "a focused text field is detected through fcitx5" input_focus
+  select_all() (
+    local kind_tags="$1" focus="$2" moved="${3:-}"
+    # The second look at the active window sees 0xother when focus moved.
+    hyprctl() {
+      local address=0xbeef
+      [[ -n $moved && -e $STATE_DIR/looked ]] && address=0xother
+      : >"$STATE_DIR/looked"
+      printf '{"address": "%s", "xwayland": false, "tags": [%s]}' "$address" "$kind_tags"
+    }
+    # With focus "1 0" the field loses the focus after the first look.
+    busctl() {
+      local now=${focus%% *}
+      [[ -e $STATE_DIR/asked ]] && now=${focus##* }
+      : >"$STATE_DIR/asked"
+      printf 's "IC [a] program:x focus:%s\\n"\n' "$now"
+    }
+    # The clipboard holds text only once the whole field is selected and copied.
+    wl-paste() {
+      [[ -e $STATE_DIR/all ]] || return 1
+      [[ $1 == --list-types ]] && printf 'text/plain;charset=utf-8\n' || printf 'whole field'
+    }
+    wl-copy() { [[ $1 == --clear ]] && rm -f "$STATE_DIR/all"; [[ ! -e $STATE_DIR/clear-fails ]]; }
+    send_chord() {
+      echo "$1+$2" >>"$STATE_DIR/pressed"
+      [[ $2 == A ]] && : >"$STATE_DIR/selected"
+      [[ $2 == C && -e $STATE_DIR/selected ]] && : >"$STATE_DIR/all"
+      :
+    }
+    rm -f "$STATE_DIR/selected" "$STATE_DIR/all" "$STATE_DIR/looked" "$STATE_DIR/asked"
+    : >"$STATE_DIR/pressed"
+    COPY_WAIT_MS=100 capture
+    jq -r '"\(.text)|\(.whole)"' "$SESSION"
+    tr '\n' ' ' <"$STATE_DIR/pressed"
+  )
+  whole_field() { [[ $(select_all '' 1) == "whole field|true"$'\n'"CTRL+C CTRL+A CTRL+C +Right " ]]; }
+  check "nothing selected in a text field takes the whole field" whole_field
+  page_text() { [[ $(select_all '' 0) == "|false"$'\n'"CTRL+C " ]]; }
+  check "nothing selected outside a text field is compose" page_text
+  terminal_line() { [[ $(select_all '"terminal"' 1) == "|false"$'\n'"CTRL+Insert " ]]; }
+  check "a terminal is never sent Ctrl+A" terminal_line
+  focus_moved() { [[ $(select_all '' 1 moved) == "|false"$'\n'"CTRL+C " ]]; }
+  check "a window that took the focus is not sent Ctrl+A" focus_moved
+  field_left() { [[ $(select_all '' '1 0') == "|false"$'\n'"CTRL+C " ]]; }
+  check "a page whose text field lost the focus is not sent Ctrl+A" field_left
+  clear_failed() (
+    : >"$STATE_DIR/clear-fails"
+    out=$(select_all '' 1)
+    rm -f "$STATE_DIR/clear-fails"
+    [[ $out == "|false" ]]
+  )
+  check "a clipboard that cannot be cleared gets no Ctrl+A" clear_failed
 
   # insert focuses the recorded window, pastes with the right chord and hands
   # the clipboard back; a terminal gets no trailing newline.
@@ -748,6 +830,42 @@ selftest() {
     [[ $pasted == "ls -la" && $calls == *"address:0xbeef"*"press:paste:terminal "* && ! -e $SAVED_DATA ]]
   )
   check "terminal paste drops the newline" terminal_paste
+  whole_paste() (
+    calls=""
+    hyprctl() {
+      case $1 in
+        clients) printf '[{"address": "0xbeef"}]' ;;
+        activewindow) printf '{"address": "0xbeef"}' ;;
+      esac
+    }
+    press() { calls+="$1 "; }
+    wl-paste() { return 1; }
+    wl-copy() { [[ $1 == --clear ]] || cat >/dev/null; }
+    sleep() { :; }
+    jq -n '{text: "x", source: "selection", address: "0xbeef", whole: true, xwayland: false, terminal: false}' >"$SESSION"
+    printf 'y' >"$RESULT"
+    insert
+    [[ $calls == "select-all paste " ]]
+  )
+  check "a whole field is selected again before the paste" whole_paste
+  whole_paste_fails() (
+    hyprctl() {
+      case $1 in
+        clients) printf '[{"address": "0xbeef"}]' ;;
+        activewindow) printf '{"address": "0xbeef"}' ;;
+      esac
+    }
+    press() { printf '%s ' "$1" >>"$STATE_DIR/calls"; [[ $1 != paste ]]; }
+    wl-paste() { return 1; }
+    wl-copy() { [[ $1 == --clear ]] || cat >/dev/null; }
+    notify-send() { :; }
+    sleep() { :; }
+    jq -n '{text: "x", source: "selection", address: "0xbeef", whole: true, xwayland: false, terminal: false}' >"$SESSION"
+    printf 'y' >"$RESULT"
+    : >"$STATE_DIR/calls"
+    ! (insert 2>/dev/null) && [[ $(<"$STATE_DIR/calls") == "select-all paste deselect " ]]
+  )
+  check "a failed paste does not leave the whole field selected" whole_paste_fails
   gone_window() (
     hyprctl() { printf '[]'; }
     wl-copy() { cat >/dev/null; }

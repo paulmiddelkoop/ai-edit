@@ -84,10 +84,12 @@ on a result and **Backspace** takes you back one step.
 
 ![Shortening a wordy Gmail message with S, then pressing C and typing "Use bullet points" to turn the shortened result into a list before pasting it with Enter](docs/demo/chain.gif)
 
-**Nothing selected?** Super+E opens an empty field. Type something and press
-Tab, or paste your text, then choose an action. The result goes to your
-clipboard. Text selected on a web page, in a sent message or in a terminal
-also gets copied instead of pasted over.
+**Nothing selected?** In a text field, Super+E takes the whole field and
+pastes the result over it. Anywhere else, or in an empty text field, it opens
+an empty field: type something and press Tab, or paste your text, then choose
+an action, and the result goes to your clipboard. Text selected on a web
+page, in a sent message or in a terminal also gets copied instead of pasted
+over.
 
 ## Keyboard shortcuts
 
