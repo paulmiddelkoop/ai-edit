@@ -1034,7 +1034,13 @@ TOML
     cp "$STATE_DIR/both/codex" "$STATE_DIR/codex-only/codex"
     cp "$STATE_DIR/both/opencode" "$STATE_DIR/opencode-only/opencode"
     chmod +x "$STATE_DIR"/both/* "$STATE_DIR"/codex-only/* "$STATE_DIR"/opencode-only/*
-    found() { PATH=$STATE_DIR/$1:$(dirname "$(command -v python3)") config; }
+    # Only these tools from the real PATH: their directory may hold claude or codex too.
+    mkdir -p "$STATE_DIR/tools"
+    local tool
+    for tool in python3 jq; do
+      ln -sf "$(command -v "$tool")" "$STATE_DIR/tools/$tool"
+    done
+    found() { PATH=$STATE_DIR/$1:$STATE_DIR/tools config; }
     found both | jq -e '.agent == "claude" and .model == "sonnet"' >/dev/null || exit 1
     found codex-only | jq -e '.agent == "codex" and .model == "gpt-6.1-sol" and .fast' >/dev/null || exit 1
     found neither | jq -e '.agent == "claude"' >/dev/null || exit 1
