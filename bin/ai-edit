@@ -226,6 +226,7 @@ copy_selection() {
       esac
     fi
   done
+  : >"$CAPTURE"
   return 1
 }
 
@@ -662,6 +663,14 @@ selftest() {
     ! copy_selection wayland
   )
   check "copy gives up" gives_up
+  mark_left() (
+    COPY_WAIT_MS=100
+    press() { :; }
+    CLIPBOARD_MARK=mark
+    wl-paste() { [[ $1 == --list-types ]] && printf 'text/plain;charset=utf-8\n' || printf mark; }
+    ! copy_selection wayland && [[ ! -s $CAPTURE ]]
+  )
+  check "the mark left on the clipboard is no selection" mark_left
   image_only() (
     COPY_WAIT_MS=100
     press() { :; }
