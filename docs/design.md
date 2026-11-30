@@ -552,10 +552,15 @@ Super+Shift+H compose chord unnecessary.
 
 Rules carried over from OmaPen, each learned the hard way there:
 
-- Clear the clipboard first, so a copy that holds a `text/*` type is the
-  answer and an empty clipboard means nothing is selected. (OmaPen pressed
-  again for ~900 ms because its wtype chord merged with the held Super;
-  `send_key_state` does not, see above.)
+- Mark the clipboard first, so a copy that holds a `text/*` type other than
+  the mark is the answer and the mark still there means nothing is selected.
+  (OmaPen pressed again for ~900 ms because its wtype chord merged with the
+  held Super; `send_key_state` does not, see above.) Clearing it instead, as
+  OmaPen did, fails under Omarchy's clipboard history, which puts its last
+  entry back within ~30 ms of the clipboard going empty: with nothing
+  selected, that earlier copy passed for the selection (November 30, 2026).
+  The mark is a random token copied as sensitive data, which the history
+  leaves alone.
 - Save the clipboard before and restore it after, through a file and with its
   MIME type, never through a bash variable (NUL bytes in images).
 - Never read PRIMARY as a fallback: it holds the last selection made anywhere.
@@ -674,7 +679,7 @@ so that stays compose. Right then undoes the selection, so Esc does not leave
 the whole draft selected for the next keystroke to replace; the session marks
 it `whole`, and insert presses Ctrl+A again before the paste. Ctrl+A goes out
 only when the window is still the one captured from and the clipboard was
-cleared again: a late first copy would otherwise pass for the whole field.
+marked again: a late first copy would otherwise pass for the whole field.
 
 As built: letters act while the action list has the keyboard; Tab moves into
 the text field and back (Enter there is a new line, as in any text field;

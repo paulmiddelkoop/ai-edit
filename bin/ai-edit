@@ -191,10 +191,23 @@ restore_clipboard() {
 
 # --------------------------------------------------------------- capture
 
+# Omarchy's clipboard history puts its last entry back as soon as the
+# clipboard is empty, so a cleared clipboard would pass the user's earlier
+# copy off as the selection. A mark stays until a copy replaces it, and as
+# sensitive data it stays out of the history.
+mark_clipboard() {
+  CLIPBOARD_MARK="ai-edit:$(head -c 12 /dev/urandom | base64)"
+  printf '%s' "$CLIPBOARD_MARK" | wl-copy --sensitive --type 'text/plain;charset=utf-8' 9>&-
+}
+
+is_mark() {
+  [[ -n ${CLIPBOARD_MARK:-} ]] && cmp -s "$1" <(printf '%s' "$CLIPBOARD_MARK")
+}
+
 # One press is enough: on Brave, Slack (XWayland) and foot, with Super still
-# held from the keybinding, the copy landed within 0.1 s every time. Nothing
-# on the clipboard after COPY_WAIT_MS means nothing is selected, and that
-# wait is what opening an empty field costs. Returns 2 when the selection is
+# held from the keybinding, the copy landed within 0.1 s every time. The mark
+# still on the clipboard after COPY_WAIT_MS means nothing is selected, and
+# that wait is what opening an empty field costs. Returns 2 when the selection is
 # too large to rewrite and 3 when its transfer was cut off; $CAPTURE then
 # holds the part that was read.
 copy_selection() {
@@ -207,7 +220,7 @@ copy_selection() {
     if timeout 1 wl-paste --list-types 2>/dev/null | grep -qiE '^(text/|UTF8_STRING$)'; then
       read_clipboard "$CAPTURE" "$MAX_TEXT" --no-newline --type text
       case $? in
-        0) [[ -s $CAPTURE ]] && return 0 ;;
+        0) [[ -s $CAPTURE ]] && ! is_mark "$CAPTURE" && return 0 ;;
         2) return 2 ;;
         *) return 3 ;;
       esac
@@ -290,7 +303,7 @@ capture() {
   address=$(jq -r '.address // ""' <<<"$window" 2>/dev/null)
   rm -f "$RESULT"
   : >"$CAPTURE"
-  # A clipboard that cannot be saved or cleared is left alone: the overlay
+  # A clipboard that cannot be saved or marked is left alone: the overlay
   # then opens empty, as when nothing is selected.
   if [[ $kind != none ]] && save_clipboard; then
     editable=$(focused_input)
@@ -298,16 +311,16 @@ capture() {
     forget=$(mktemp -d "$STATE_DIR/forget.XXXXXX") || die "cannot write to $STATE_DIR"
     [[ -s $HISTORY ]] && cp "$HISTORY" "$forget/history.before"
     trap restore_clipboard EXIT
-    if wl-copy --clear 9>&-; then
+    if mark_clipboard; then
       copy_selection "$kind"
       copied=$?
       # Nothing selected in a text field: take the whole field. Outside one,
       # Ctrl+A would select the page, so that stays compose. The selection
       # is undone at once, so Esc leaves the field as it was; insert makes it
-      # again. The second clear keeps a late first copy from passing for the
+      # again. The second mark keeps a late first copy from passing for the
       # whole field.
       if ((copied == 1)) && [[ $editable == yes ]] && still_active "$address" &&
-        [[ $(focused_input) == yes ]] && wl-copy --clear 9>&- && press select-all "$kind"; then
+        [[ $(focused_input) == yes ]] && mark_clipboard && press select-all "$kind"; then
         copy_selection "$kind"
         copied=$?
         press deselect "$kind"
@@ -695,13 +708,18 @@ selftest() {
     # Small while capture saves it, endless once the copy lands.
     wl-paste() {
       [[ $1 == --list-types ]] && { printf 'text/plain;charset=utf-8\n'; return; }
-      [[ -e $STATE_DIR/cleared ]] && yes || printf 'old'
+      [[ -e $STATE_DIR/marked ]] && yes || printf 'old'
     }
-    wl-copy() { [[ $1 == --clear ]] && : >"$STATE_DIR/cleared" || cat >/dev/null; }
+    wl-copy() {
+      [[ $1 == --clear ]] && return
+      cat >/dev/null
+      [[ $1 == --sensitive ]] && : >"$STATE_DIR/marked"
+      :
+    }
     busctl() { return 1; }
     press() { :; }
     notify-send() { echo "$*" >"$STATE_DIR/told"; }
-    rm -f "$STATE_DIR/told" "$STATE_DIR/cleared"
+    rm -f "$STATE_DIR/told" "$STATE_DIR/marked"
     capture
     grep -q "too large" "$STATE_DIR/told" && jq -e '.source == "compose"' "$SESSION" >/dev/null
   )
@@ -773,26 +791,32 @@ selftest() {
       : >"$STATE_DIR/asked"
       printf 's "IC [a] program:x focus:%s\\n"\n' "$now"
     }
-    # The clipboard holds text only once the whole field is selected and copied.
+    # The clipboard as Omarchy's history keeps it: an earlier copy, put back
+    # whenever the clipboard is emptied. A copy lands only once the whole
+    # field is selected.
     wl-paste() {
-      [[ -e $STATE_DIR/all ]] || return 1
-      [[ $1 == --list-types ]] && printf 'text/plain;charset=utf-8\n' || printf 'whole field'
+      [[ -e $STATE_DIR/clip ]] || return 1
+      [[ $1 == --list-types ]] && printf 'text/plain;charset=utf-8\n' || cat "$STATE_DIR/clip"
     }
-    wl-copy() { [[ $1 == --clear ]] && rm -f "$STATE_DIR/all"; [[ ! -e $STATE_DIR/clear-fails ]]; }
+    wl-copy() {
+      [[ ! -e $STATE_DIR/mark-fails ]] || return 1
+      if [[ $1 == --clear ]]; then printf 'earlier copy' >"$STATE_DIR/clip"; else cat >"$STATE_DIR/clip"; fi
+    }
     send_chord() {
       echo "$1+$2" >>"$STATE_DIR/pressed"
       [[ $2 == A ]] && : >"$STATE_DIR/selected"
-      [[ $2 == C && -e $STATE_DIR/selected ]] && : >"$STATE_DIR/all"
+      [[ $2 == C && -e $STATE_DIR/selected ]] && printf 'whole field' >"$STATE_DIR/clip"
       :
     }
-    rm -f "$STATE_DIR/selected" "$STATE_DIR/all" "$STATE_DIR/looked" "$STATE_DIR/asked"
+    rm -f "$STATE_DIR/selected" "$STATE_DIR/looked" "$STATE_DIR/asked"
+    printf 'earlier copy' >"$STATE_DIR/clip"
     : >"$STATE_DIR/pressed"
     COPY_WAIT_MS=100 capture
     jq -r '"\(.text)|\(.whole)"' "$SESSION"
     tr '\n' ' ' <"$STATE_DIR/pressed"
   )
   whole_field() { [[ $(select_all '' 1) == "whole field|true"$'\n'"CTRL+C CTRL+A CTRL+C +Right " ]]; }
-  check "nothing selected in a text field takes the whole field" whole_field
+  check "nothing selected in a text field takes the whole field, not an earlier copy" whole_field
   page_text() { [[ $(select_all '' 0) == "|false"$'\n'"CTRL+C " ]]; }
   check "nothing selected outside a text field is compose" page_text
   terminal_line() { [[ $(select_all '"terminal"' 1) == "|false"$'\n'"CTRL+Insert " ]]; }
@@ -801,13 +825,13 @@ selftest() {
   check "a window that took the focus is not sent Ctrl+A" focus_moved
   field_left() { [[ $(select_all '' '1 0') == "|false"$'\n'"CTRL+C " ]]; }
   check "a page whose text field lost the focus is not sent Ctrl+A" field_left
-  clear_failed() (
-    : >"$STATE_DIR/clear-fails"
+  mark_failed() (
+    : >"$STATE_DIR/mark-fails"
     out=$(select_all '' 1)
-    rm -f "$STATE_DIR/clear-fails"
+    rm -f "$STATE_DIR/mark-fails"
     [[ $out == "|false" ]]
   )
-  check "a clipboard that cannot be cleared gets no Ctrl+A" clear_failed
+  check "a clipboard that cannot be marked gets no Ctrl+A" mark_failed
 
   # insert focuses the recorded window, pastes with the right chord and hands
   # the clipboard back; a terminal gets no trailing newline.
