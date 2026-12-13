@@ -21,9 +21,13 @@ design, the measurements behind it and the open points; read it first.
   no agent requests.
 - Text captured from the screen is untrusted and may be large or secret: never
   pass it as a command-line argument, never log it, and keep it in
-  `$XDG_RUNTIME_DIR` only. The one exception is the opt-in opencode agent,
-  whose database keeps it on disk for a while (see the README); do not
-  extend it to other paths.
+  `$XDG_RUNTIME_DIR` only. There are two exceptions, both in the README; do
+  not extend them to other paths:
+  - the opt-in opencode agent, whose database keeps it on disk for a while;
+  - a selection, which capture copies with Ctrl+C, so Omarchy's clipboard
+    history records it as any copy. Nothing outside the history can remove
+    it there (`docs/design.md`). A whole field, which the user did not
+    select, stays out of it.
 - Only add a comment when it says something the code cannot: a hidden
   constraint, an invariant, a workaround.
 - If `AGENTS.local.md` exists next to this file, read and follow it too: it
