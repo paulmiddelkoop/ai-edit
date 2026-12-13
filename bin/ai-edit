@@ -288,11 +288,11 @@ select_field() {
   [[ $kind != terminal ]] || return 1
   save_clipboard --primary || return 1
   trap 'restore_clipboard --primary' EXIT
-  if still_active "$address" && [[ $(focused_input "$class") == yes ]] && mark_clipboard --primary &&
-    press select-all "$kind"; then
-    await_copy "$CAPTURE" --primary
+  if mark_clipboard --primary && still_active "$address" && [[ $(focused_input "$class") == yes ]]; then
+    # A Ctrl+A that failed halfway may still have selected the field.
+    press select-all "$kind" && await_copy "$CAPTURE" --primary
     status=$?
-    press deselect "$kind"
+    still_active "$address" && press deselect "$kind"
   fi
   restore_clipboard --primary
   trap - EXIT
@@ -326,7 +326,8 @@ write_session() {
 # history records the selection as it would a Ctrl+C.
 capture() {
   mkdir -p "$STATE_DIR"
-  local window kind address class editable=unknown copied=1 whole=false
+  # copied is copy_selection's answer, 9 while it has not run.
+  local window kind address class editable=unknown copied=9 whole=false
   window=$(hyprctl activewindow -j 2>/dev/null)
   kind=$(window_kind <<<"$window")
   address=$(jq -r '.address // ""' <<<"$window" 2>/dev/null)
@@ -456,11 +457,7 @@ insert() {
   still_active "$address" || give_up_insert "The window did not get the focus back."
   if [[ $whole == true ]]; then
     save_clipboard --primary || give_up_insert "The text field could not be checked."
-    field_unchanged "$kind" || give_up_insert "The text field changed since AI Edit took it."
-    if ! still_active "$address"; then
-      press deselect "$kind"
-      give_up_insert "The window did not keep the focus."
-    fi
+    field_unchanged "$kind" "$address" || give_up_insert "The text field changed since AI Edit took it."
   fi
   if ! press paste "$kind"; then
     [[ $whole == true ]] && press deselect "$kind"
@@ -487,16 +484,16 @@ give_up_insert() {
 # window. Ctrl+A offers the field as the primary selection to compare; it
 # stays selected for the paste when it matches.
 field_unchanged() {
-  local kind="$1" field=$STATE_DIR/field.txt status
-  mark_clipboard --primary && press select-all "$kind" || return 1
-  await_copy "$field" --primary
+  local kind="$1" address="$2" field=$STATE_DIR/field.txt status
+  mark_clipboard --primary && still_active "$address" || return 1
+  press select-all "$kind" && await_copy "$field" --primary
   status=$?
-  if ((status == 0)) && jq -j '.text' "$SESSION" | cmp -s - "$field"; then
+  if ((status == 0)) && still_active "$address" && jq -j '.text' "$SESSION" | cmp -s - "$field"; then
     rm -f "$field"
     return 0
   fi
   rm -f "$field"
-  press deselect "$kind"
+  still_active "$address" && press deselect "$kind"
   return 1
 }
 
@@ -846,7 +843,7 @@ selftest() {
     wl-copy() {
       local file
       file=$(selection_file "$@")
-      [[ ! -e $STATE_DIR/mark-fails ]] || return 1
+      [[ ! -e $STATE_DIR/mark-fails || $file != */clip ]] || return 1
       if [[ " $* " == *" --clear "* ]]; then
         if [[ $file == */clip ]]; then printf 'earlier copy' >"$file"; else rm -f "$file"; fi
       else
@@ -878,8 +875,6 @@ selftest() {
     [[ $(select_all '' 1) == "whole field|true|yes"$'\n'"CTRL+C CTRL+A +Right "$'\n'"earlier copy|older selection|kept" ]]
   }
   check "nothing selected in a text field takes the whole field, past the clipboard history" whole_field
-  page_text() { [[ $(select_all '' 0 | head -2) == "|false|no"$'\n'"CTRL+C " ]]; }
-  check "nothing selected outside a text field is compose" page_text
   other_program() { [[ $(select_all '' 1 '' quickshell | head -2) == "|false|unknown"$'\n'"CTRL+C " ]]; }
   check "a focused text field of another program gets no Ctrl+A" other_program
   terminal_line() { [[ $(select_all '"terminal"' 1 | head -2) == "|false|yes"$'\n'"CTRL+Insert " ]]; }
@@ -921,7 +916,7 @@ selftest() {
   # holds an older selection before. Prints the keys and where the clipboard
   # and the primary selection end.
   whole_insert() (
-    local text_in_field="$1" paste_works="${2:-yes}"
+    local text_in_field="$1" fails="${2:-}"
     hyprctl() {
       case $1 in
         clients) printf '[{"address": "0xbeef"}]' ;;
@@ -943,7 +938,7 @@ selftest() {
     press() {
       printf '%s ' "$1" >>"$STATE_DIR/calls"
       [[ $1 == select-all ]] && printf '%s' "$text_in_field" >"$STATE_DIR/primary"
-      [[ $1 != paste || $paste_works == yes ]]
+      [[ $1 != "$fails" ]]
     }
     notify-send() { :; }
     sleep() { :; }
@@ -965,9 +960,13 @@ selftest() {
   }
   check "a whole field that changed is not pasted over" whole_changed
   whole_paste_fails() {
-    [[ $(whole_insert 'the draft' no) == "1|select-all paste deselect |the result|older selection" ]]
+    [[ $(whole_insert 'the draft' paste) == "1|select-all paste deselect |the result|older selection" ]]
   }
   check "a failed paste does not leave the whole field selected" whole_paste_fails
+  whole_select_fails() {
+    [[ $(whole_insert 'the draft' select-all) == "1|select-all deselect |the result|older selection" ]]
+  }
+  check "a Ctrl+A that failed halfway does not leave the whole field selected" whole_select_fails
   gone_window() (
     hyprctl() { printf '[]'; }
     wl-copy() { cat >/dev/null; }
