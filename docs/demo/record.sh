@@ -68,7 +68,7 @@ SAVE=$(mktemp -d "$XDG_RUNTIME_DIR/ai-edit-demo.XXXXXX") || abort "no private di
 types=$(wl-paste -l 2>/dev/null); t=$(head -1 <<<"$types")
 if [[ -n $t ]] && ! wl-paste -n -t "$t" >"$SAVE/clipboard"; then rm -rf "$SAVE"; abort "the clipboard could not be saved"; fi
 sensitive=""; grep -qx 'x-kde-passwordManagerHint' <<<"$types" && sensitive=--sensitive
-DND_BACK=$(omarchy-shell notifications dndState)
+DND_BACK=$(omarchy-shell notifications isDnd)
 read -r FLOAT_BACK AT_BACK SIZE_BACK < <(hyprctl clients -j |
   jq -r --arg w "$W" '.[] | select(.address == $w) | "\(.floating) \(.at | join(",")) \(.size | join(","))"')
 pasted=""
@@ -125,7 +125,7 @@ key CTRL a; pause 0.3
 "$S" capture
 [[ $(jq -r .text "$ST/session.json") == "$MSG" && $(jq -r .editable "$ST/session.json") == yes ]] ||
   abort "the body did not hold the message"
-# The take starts unselected, so the viewer sees Ctrl+A select the text.
+# The take starts with nothing selected: AI Edit takes the whole field itself.
 key '' End
 hyprctl dispatch "hl.dsp.cursor.move_to_corner({ corner = 0 })" >/dev/null
 hyprctl clients -j | jq -c --arg w "$W" '.[] | select(.address == $w) | {at, size}' >"$OUT/window.json"
@@ -134,7 +134,6 @@ printf '%s\n' "$monitor" >"$OUT/monitor.json"
 wf-recorder -o "$MON" -r 30 -f "$OUT/raw.mp4" >/dev/null 2>&1 & rec=$!
 pause 2
 on_compose || abort "focus moved"
-mark "ctrl-a|Select text|Ctrl A"; key CTRL a; pause 1.2
 mark "super-e|Open AI Edit|Super E"; "$S" open; pause 1.6
 # Keys go to the overlay only; without it they would reach Gmail.
 overlay || abort "overlay did not open"

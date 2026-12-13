@@ -2,7 +2,8 @@
 
 Three GIFs, all real takes in a Gmail compose window with the shipped actions:
 
-- `fix.gif` (top of the README): select, Super+E, F, the diff, Enter.
+- `fix.gif` (top of the README): Super+E with nothing selected, F, the diff,
+  Enter.
 - `chain.gif` (next to chaining): Shorten a wordy to-do message, then C and
   "Use bullet points" on that result, Enter.
 - `translate.gif` (next to the actions): a Spanish message, E, the English
@@ -18,7 +19,12 @@ CUT_TOP=40 CUT_BOTTOM=298 docs/demo/make-gif.sh /run/user/$UID/ai-edit-demo/tran
 ```
 
 Before recording, open a Gmail compose pop-out (Shift+click Compose) from an
-account that may be shown, with To empty and the cursor in the body. The
+account that may be shown, with To empty and the cursor in the body. Pick an
+account without a signature or extra send-as addresses (those show a From
+line with the address), and turn off Gmail's grammar and spelling suggestions:
+its "Correct grammar" card pops up over a selection. For `translate`, also
+untick Check Spelling in the body's context menu, or every Spanish word is
+underlined. The
 recording takes over the desktop for its duration: it moves your own
 `~/.config/ai-edit/config.toml` aside so the shipped actions show, switches
 to Tokyo Night (Omarchy's default), turns on do-not-disturb, floats the
@@ -61,6 +67,10 @@ most readers recognize, not Dutch, typed quickly without capitals, accents
 or punctuation, so the loop also shows English that comes out clean; all
 three runs gave the same sentences with small differences in wording. One short loop per point, not one long
 one: a GIF has no controls, so a reader would wait for the part they want.
+
+Changed on December 13, 2026: with nothing selected, Super+E takes the whole
+text field, so the takes no longer start with Ctrl+A. Selecting first is now
+the way to rewrite only a part, not the way to start.
 
 Pitfalls met on the way:
 

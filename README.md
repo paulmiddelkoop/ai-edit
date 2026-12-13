@@ -2,11 +2,11 @@
 
 **Your words, a little better. Right where you're typing.**
 
-An [Omarchy](https://omarchy.org) plugin that rewrites the text you select, in
+An [Omarchy](https://omarchy.org) plugin that rewrites what you're typing, in
 any app: Slack, Gmail, a terminal. Press **Super+E**, choose an action and see
 what changed; **Enter** puts the result back.
 
-![Fixing typos in a Gmail message: select the text, press Super+E and F, review the red and green changes, press Enter to paste the corrected text](docs/demo/fix.gif)
+![Fixing typos in a Gmail message: press Super+E and F, review the red and green changes, press Enter to paste the corrected text](docs/demo/fix.gif)
 
 - **Stay in your app.** Edit the text you're already writing, without opening
   a chat and copying the answer back.
@@ -51,8 +51,9 @@ o.bind("SUPER + E", "Edit text with AI", os.getenv("HOME") .. "/.config/omarchy/
 Super+E is free in a default Omarchy setup; any other key works just as well,
 as long as it runs `ai-edit open`.
 
-**Try it:** select a sentence in a text field, press **Super+E**, then **f**
-to fix it. Review the changes and press **Enter**.
+**Try it:** type a sentence in a text field, press **Super+E**, then **f** to
+fix it. Review the changes and press **Enter**. With nothing selected, AI Edit
+takes the whole field.
 
 ### Remove
 
@@ -76,7 +77,7 @@ rm -rf ~/.config/ai-edit ~/.local/state/ai-edit   # your config and the agent's 
 For translations and custom instructions, the preview shows the full result
 without highlighting individual changes.
 
-![Translating a quickly typed Spanish Gmail message: select the text, press Super+E and E, read the clean English translation, press Enter to paste it over the Spanish](docs/demo/translate.gif)
+![Translating a quickly typed Spanish Gmail message: press Super+E and E, read the clean English translation, press Enter to paste it over the Spanish](docs/demo/translate.gif)
 
 You can also build on a result. Shorten a message, then press **c** and type
 "use bullet points", or press **e** to translate it. **?** shows the actions
@@ -84,12 +85,12 @@ on a result and **Backspace** takes you back one step.
 
 ![Shortening a wordy Gmail message with S, then pressing C and typing "Use bullet points" to turn the shortened result into a list before pasting it with Enter](docs/demo/chain.gif)
 
-**Nothing selected?** In a text field, Super+E takes the whole field and
-pastes the result over it. Anywhere else, or in an empty text field, it opens
-an empty field: type something and press Tab, or paste your text, then choose
-an action, and the result goes to your clipboard. Text selected on a web
-page, in a sent message or in a terminal also gets copied instead of pasted
-over.
+**Only part of it?** Select that part first, and only the selection is
+rewritten. In a terminal, select the text too: there Super+E does not take the
+whole line. Outside a text field, or in an empty one, Super+E opens an empty
+field: type something and press Tab, or paste your text, then choose an
+action, and the result goes to your clipboard. Text selected on a web page, in
+a sent message or in a terminal also gets copied instead of pasted over.
 
 ## Keyboard shortcuts
 
@@ -102,7 +103,7 @@ field, type normally and press Tab to return to the actions.
 | Shift+letter | Skip the preview and paste or copy the result |
 | c | Write a custom instruction |
 | Tab | Switch between the text and the actions, before an action runs |
-| Enter | Accept the result: paste over your selection, or copy in clipboard mode |
+| Enter | Accept the result: paste over the original, or copy in clipboard mode |
 | y | Copy the result |
 | Backspace or ← | Go back one step |
 | Esc | Close; in the custom instruction field, dismiss that field first |
