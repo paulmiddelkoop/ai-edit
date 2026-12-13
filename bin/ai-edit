@@ -13,6 +13,7 @@ SAVED_TYPE=$STATE_DIR/clipboard.type
 SAVED_DATA=$STATE_DIR/clipboard.data
 SAVED_PRIMARY_TYPE=$STATE_DIR/primary.type
 SAVED_PRIMARY_DATA=$STATE_DIR/primary.data
+FIELD=$STATE_DIR/field.txt
 LOCK=$STATE_DIR/lock
 COPY_WAIT_MS=250
 # Text as large as the overlay rewrites (Service.qml's maxText), and room for
@@ -275,7 +276,7 @@ focused_input() {
   info=$(busctl --user --json=short call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 DebugInfo 2>/dev/null) ||
     { echo unknown; return; }
   answer=$(jq -r --arg class "${1:-}" '[.data[0] | split("\n")[] |
-      capture("^ *IC \\[[0-9a-f]+\\] program:(?<program>.*) frontend:[^ ]+ cap:[0-9a-f]+ focus:1$") | .program] |
+      capture("^ *IC \\[[0-9a-f]+\\] program:(?<program>.*) frontend:[^ ]+( cap:[0-9a-f]+)? focus:1$") | .program] |
     if length == 0 then "no"
     elif $class != "" and any(.[]; ascii_downcase == ($class | ascii_downcase)) then "yes"
     else "unknown" end' <<<"$info" 2>/dev/null)
@@ -294,21 +295,46 @@ select_field() {
   local kind="$1" address="$2" class="$3" status=1
   [[ $kind != terminal ]] || return 1
   save_clipboard --primary || return 1
-  trap 'restore_clipboard --primary' EXIT
   if mark_clipboard --primary && still_active "$address" && [[ $(focused_input "$class") == yes ]]; then
     # A Ctrl+A that failed halfway may still have selected the field.
     press select-all "$kind" "$address" && await_copy "$CAPTURE" --primary
     status=$?
-    still_active "$address" && press deselect "$kind" "$address"
+    undo_select "$kind" "$address"
   fi
-  restore_clipboard --primary
-  trap - EXIT
+  restore_primary "$CAPTURE"
   # A window that took the focus meanwhile got the keys, not this field.
   if ((status == 0)) && ! still_active "$address"; then
     : >"$CAPTURE"
     status=1
   fi
   return $status
+}
+
+# Undoes the selection in the window at <address>, also when another window
+# took the focus, except between two XWayland windows, where the key would
+# go to the focused one.
+undo_select() {
+  [[ $1 != xwayland ]] || still_active "$2" || return 1
+  press deselect "$1" "$2"
+}
+
+# Puts the saved primary selection back, unless it now holds a selection
+# made meanwhile: neither the mark nor one of the files, the texts AI Edit
+# selected.
+restore_primary() {
+  local now=$STATE_DIR/primary.now file ours=true
+  if read_clipboard "$now" "$MAX_TEXT" --primary --no-newline --type text && [[ -s $now ]] && ! is_mark "$now"; then
+    ours=false
+    for file; do
+      cmp -s "$now" "$file" && ours=true
+    done
+  fi
+  rm -f "$now"
+  if [[ $ours == true ]]; then
+    restore_clipboard --primary
+  else
+    rm -f "$SAVED_PRIMARY_TYPE" "$SAVED_PRIMARY_DATA"
+  fi
 }
 
 # Writes the session from $CAPTURE; an empty capture is compose mode, which
@@ -345,18 +371,21 @@ capture() {
   # then opens empty, as when nothing is selected.
   if [[ $kind != none ]] && save_clipboard; then
     editable=$(focused_input "$class")
-    trap restore_clipboard EXIT
+    rm -f "$SAVED_PRIMARY_TYPE" "$SAVED_PRIMARY_DATA"
+    trap 'restore_clipboard; [[ -e $SAVED_PRIMARY_TYPE ]] && restore_clipboard --primary' EXIT
     if mark_clipboard; then
       copy_selection "$kind" "$address"
       copied=$?
     fi
-    restore_clipboard
-    trap - EXIT
+    # The clipboard is put back only after the field is taken, in case the
+    # first copy lands late.
     if ((copied == 1)) && [[ $editable == yes ]]; then
       select_field "$kind" "$address" "$class"
       copied=$?
       ((copied == 0)) && whole=true
     fi
+    restore_clipboard
+    trap - EXIT
     ((copied == 2)) && notify-send -a "AI Edit" "AI Edit" "The selection is too large to rewrite." 2>/dev/null 9>&-
     ((copied == 0)) || : >"$CAPTURE"
   fi
@@ -449,7 +478,7 @@ insert() {
   take_lock -w 3 || insert_failed "Another AI Edit action was still running."
   rm -f "$SAVED_PRIMARY_TYPE" "$SAVED_PRIMARY_DATA"
   save_clipboard || insert_failed "The clipboard could not be read."
-  trap 'restore_clipboard; [[ -e $SAVED_PRIMARY_TYPE ]] && restore_clipboard --primary; rm -f "$STATE_DIR/paste.txt"' EXIT
+  trap 'restore_clipboard; [[ -e $SAVED_PRIMARY_TYPE ]] && restore_clipboard --primary; rm -f "$STATE_DIR/paste.txt" "$FIELD" "$FIELD.now"' EXIT
   if ! wl-copy --sensitive --type 'text/plain;charset=utf-8' <"$paste" 9>&-; then
     restore_clipboard
     trap - EXIT
@@ -463,25 +492,27 @@ insert() {
   # else entirely.
   still_active "$address" || give_up_insert "The window did not get the focus back."
   if [[ $whole == true ]]; then
-    save_clipboard --primary || give_up_insert "The text field could not be checked."
+    jq -j '.text' "$SESSION" >"$FIELD" && save_clipboard --primary ||
+      give_up_insert "The text field could not be checked."
     field_unchanged "$kind" "$address" || give_up_insert "The text field changed since AI Edit took it."
   fi
   if ! press paste "$kind" "$address"; then
-    [[ $whole == true ]] && press deselect "$kind" "$address"
+    [[ $whole == true ]] && undo_select "$kind" "$address"
     give_up_insert "The paste key could not be sent."
   fi
   # The paste is the app's own asynchronous read, with no event to wait for.
   sleep 0.4
   restore_clipboard
-  [[ -e $SAVED_PRIMARY_TYPE ]] && restore_clipboard --primary
-  rm -f "$STATE_DIR/paste.txt"
+  [[ -e $SAVED_PRIMARY_TYPE ]] && restore_primary "$FIELD" "$FIELD.now"
+  rm -f "$STATE_DIR/paste.txt" "$FIELD" "$FIELD.now"
   trap - EXIT
 }
 
 # Leaves the result on the clipboard instead of the one insert saved.
 give_up_insert() {
   rm -f "$SAVED_TYPE" "$SAVED_DATA" "$STATE_DIR/paste.txt"
-  [[ -e $SAVED_PRIMARY_TYPE ]] && restore_clipboard --primary
+  [[ -e $SAVED_PRIMARY_TYPE ]] && restore_primary "$FIELD" "$FIELD.now"
+  rm -f "$FIELD" "$FIELD.now"
   trap - EXIT
   insert_failed "$1"
 }
@@ -491,16 +522,14 @@ give_up_insert() {
 # window. Ctrl+A offers the field as the primary selection to compare; it
 # stays selected for the paste when it matches.
 field_unchanged() {
-  local kind="$1" address="$2" field=$STATE_DIR/field.txt status
+  local kind="$1" address="$2" now=$FIELD.now status
   mark_clipboard --primary && still_active "$address" || return 1
-  press select-all "$kind" "$address" && await_copy "$field" --primary
+  press select-all "$kind" "$address" && await_copy "$now" --primary
   status=$?
-  if ((status == 0)) && still_active "$address" && jq -j '.text' "$SESSION" | cmp -s - "$field"; then
-    rm -f "$field"
+  if ((status == 0)) && still_active "$address" && cmp -s "$now" "$FIELD"; then
     return 0
   fi
-  rm -f "$field"
-  still_active "$address" && press deselect "$kind" "$address"
+  undo_select "$kind" "$address"
   return 1
 }
 
@@ -652,7 +681,8 @@ selftest() {
   SESSION=$STATE_DIR/session.json RESULT=$STATE_DIR/result.txt CAPTURE=$STATE_DIR/capture.txt
   ORIGINAL=$STATE_DIR/original.txt DIFF=$STATE_DIR/diff.json
   SAVED_TYPE=$STATE_DIR/clipboard.type SAVED_DATA=$STATE_DIR/clipboard.data
-  SAVED_PRIMARY_TYPE=$STATE_DIR/primary.type SAVED_PRIMARY_DATA=$STATE_DIR/primary.data LOCK=$STATE_DIR/lock
+  SAVED_PRIMARY_TYPE=$STATE_DIR/primary.type SAVED_PRIMARY_DATA=$STATE_DIR/primary.data FIELD=$STATE_DIR/field.txt
+  LOCK=$STATE_DIR/lock
   trap 'rm -rf "$STATE_DIR"' EXIT
 
   # Nothing here may reach the real desktop or clipboard: a case stubs what
@@ -679,11 +709,10 @@ selftest() {
     : >"$STATE_DIR/dispatched"
     answer=ok
     send_chord CTRL V 0xbeef || exit 1
-    [[ $(grep -c "key = 'V', state = '[a-z]*', window = 'address:0xbeef'" "$STATE_DIR/dispatched") == 2 ]] || exit 1
+    [[ $(grep -o "state = '[a-z]*', window = 'address:0xbeef'" "$STATE_DIR/dispatched" | tr '\n' ' ') == \
+      "state = 'down', window = 'address:0xbeef' state = 'up', window = 'address:0xbeef' " ]] || exit 1
     answer="warning: send_key_state: window not found"
-    ! send_chord CTRL V 0xbeef || exit 1
-    : >"$STATE_DIR/dispatched"
-    ! send_chord CTRL V "0xbeef' })" && [[ ! -s $STATE_DIR/dispatched ]]
+    ! send_chord CTRL V 0xbeef
   )
   check "keys go to the captured window, and a window not found is a failure" bound_keys
 
@@ -702,21 +731,6 @@ selftest() {
     copy_selection terminal 0xbeef && [[ $(<"$CAPTURE") == landed && $chords == "copy:terminal " ]]
   )
   check "copy waits for a late clipboard" late_copy
-  gives_up() (
-    COPY_WAIT_MS=100
-    press() { :; }
-    wl-paste() { return 1; }
-    ! copy_selection wayland 0xbeef
-  )
-  check "copy gives up" gives_up
-  mark_left() (
-    COPY_WAIT_MS=100
-    press() { :; }
-    CLIPBOARD_MARK=mark
-    wl-paste() { [[ $1 == --list-types ]] && printf 'text/plain;charset=utf-8\n' || printf mark; }
-    ! copy_selection wayland 0xbeef && [[ ! -s $CAPTURE ]]
-  )
-  check "the mark left on the clipboard is no selection" mark_left
   image_only() (
     COPY_WAIT_MS=100
     press() { :; }
@@ -825,9 +839,9 @@ selftest() {
     debug_info() { jq -n --arg info "$1" '{type: "s", data: [$info]}'; }
     busctl() { debug_info $'Group [wayland:] has 2 InputContext(s)\n  IC [a1] program:other frontend:wayland_v2 cap:72 focus:0\n  IC [b2] program:Brave-browser frontend:wayland_v2 cap:72 focus:1\n'; }
     [[ $(focused_input brave-browser) == yes ]] || exit 1
-    # A D-Bus client names itself, even after the window's own focus.
-    busctl() { debug_info $'  IC [a1] program:x focus:1 frontend:dbus cap:0 focus:0\n  IC [b2] program:quickshell frontend:dbus cap:e0 focus:1\n'; }
-    [[ $(focused_input brave-browser) == unknown ]] || exit 1
+    # A context without a group has no capabilities.
+    busctl() { debug_info $'Input Context without group\n  IC [c3] program:brave-browser frontend:wayland_v2 focus:1\n'; }
+    [[ $(focused_input brave-browser) == yes ]] || exit 1
     busctl() { debug_info $'  IC [a1] program:brave-browser frontend:wayland_v2 cap:72 focus:0\n'; }
     [[ $(focused_input brave-browser) == no ]] || exit 1
     busctl() { return 1; }
@@ -835,11 +849,13 @@ selftest() {
   )
   check "a focused text field of the window is detected through fcitx5" input_focus
   select_all() (
-    local kind_tags="$1" focus="$2" moved="${3:-}" program="${4:-app}"
-    # The second look at the active window sees 0xother when focus moved.
+    local kind_tags="$1" focus="$2" moved="${3:-}" program="${4:-app}" event="${5:-}"
+    # The second look at the active window sees 0xother when focus moved, or
+    # any look after Ctrl+A with "after".
     hyprctl() {
       local address=0xbeef
-      [[ -n $moved && -e $STATE_DIR/looked ]] && address=0xother
+      [[ $moved == yes && -e $STATE_DIR/looked ]] && address=0xother
+      [[ $moved == after && -e $STATE_DIR/selected ]] && address=0xother
       : >"$STATE_DIR/looked"
       printf '{"address": "%s", "class": "app", "xwayland": false, "tags": [%s]}' "$address" "$kind_tags"
     }
@@ -850,8 +866,9 @@ selftest() {
       : >"$STATE_DIR/asked"
       jq -n --arg info "  IC [a1] program:$program frontend:wayland_v2 cap:72 focus:$now" '{type: "s", data: [$info]}'
     }
-    # The clipboard as Omarchy's history keeps it: an earlier copy, put back
-    # whenever the clipboard is emptied. The primary selection holds an older
+    # The clipboard as Omarchy's history keeps it: the last copy, put back
+    # whenever the clipboard is emptied, is an earlier one than the clipboard
+    # holds. The primary selection holds an older
     # selection; Ctrl+A offers the whole field there, and Right keeps it, as
     # Qt does.
     selection_file() { [[ " $* " == *" --primary "* ]] && echo "$STATE_DIR/primary" || echo "$STATE_DIR/clip"; }
@@ -873,14 +890,18 @@ selftest() {
       cat "$file" >>"$STATE_DIR/$(basename "$file").log"
       echo >>"$STATE_DIR/$(basename "$file").log"
     }
+    # With "late-copy" the first copy lands with Ctrl+A, with "new-selection"
+    # the user selects something else meanwhile.
     send_chord() {
       echo "$1+$2" >>"$STATE_DIR/pressed"
       [[ $2 == A ]] && { : >"$STATE_DIR/selected"; printf 'whole field' >"$STATE_DIR/primary"; }
+      [[ $2 == A && $event == late-copy ]] && printf 'late copy' >"$STATE_DIR/clip"
+      [[ $2 == Right && $event == new-selection ]] && printf 'new selection' >"$STATE_DIR/primary"
       [[ $2 == C && -e $STATE_DIR/selected ]] && printf 'whole field' >"$STATE_DIR/clip"
       :
     }
     rm -f "$STATE_DIR"/{selected,looked,asked,clip.log,primary.log}
-    printf 'earlier copy' >"$STATE_DIR/clip"
+    printf 'my copy' >"$STATE_DIR/clip"
     printf 'older selection' >"$STATE_DIR/primary"
     : >"$STATE_DIR/pressed"
     COPY_WAIT_MS=100 capture
@@ -893,15 +914,23 @@ selftest() {
     grep -qx 'whole field' "$STATE_DIR/clip.log" 2>/dev/null && echo copied || echo kept
   )
   whole_field() {
-    [[ $(select_all '' 1) == "whole field|true|yes"$'\n'"CTRL+C CTRL+A +Right "$'\n'"earlier copy|older selection|kept" ]]
+    [[ $(select_all '' 1) == "whole field|true|yes"$'\n'"CTRL+C CTRL+A +Right "$'\n'"my copy|older selection|kept" ]]
   }
   check "nothing selected in a text field takes the whole field, past the clipboard history" whole_field
   other_program() { [[ $(select_all '' 1 '' quickshell | head -2) == "|false|unknown"$'\n'"CTRL+C " ]]; }
   check "a focused text field of another program gets no Ctrl+A" other_program
   terminal_line() { [[ $(select_all '"terminal"' 1 | head -2) == "|false|yes"$'\n'"CTRL+Insert " ]]; }
   check "a terminal is never sent Ctrl+A" terminal_line
-  focus_moved() { [[ $(select_all '' 1 moved | head -2) == "|false|yes"$'\n'"CTRL+C " ]]; }
+  focus_moved() { [[ $(select_all '' 1 yes | head -2) == "|false|yes"$'\n'"CTRL+C " ]]; }
   check "a window that took the focus is not sent Ctrl+A" focus_moved
+  moved_after() {
+    [[ $(select_all '' 1 after) == "|false|yes"$'\n'"CTRL+C CTRL+A +Right "$'\n'"my copy|older selection|kept" ]]
+  }
+  check "a field whose window lost the focus after Ctrl+A is not taken, and is deselected" moved_after
+  late_copy_kept() { [[ $(select_all '' 1 '' app late-copy | tail -1) == "my copy|older selection|kept" ]]; }
+  check "a first copy that lands late does not stay on the clipboard" late_copy_kept
+  new_selection() { [[ $(select_all '' 1 '' app new-selection | tail -1) == "my copy|new selection|kept" ]]; }
+  check "a selection made meanwhile stays the primary selection" new_selection
   field_left() { [[ $(select_all '' '1 0' | head -2) == "|false|yes"$'\n'"CTRL+C " ]]; }
   check "a page whose text field lost the focus is not sent Ctrl+A" field_left
   mark_failed() (

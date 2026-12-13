@@ -695,7 +695,11 @@ selected into Omarchy's clipboard history, also after Esc (see below); the
 history does not watch the primary selection. Right then undoes the
 selection, so Esc does not leave the whole draft selected for the next
 keystroke to replace, and the primary selection is put back, since Qt keeps
-offering the field after the selection is gone. Ctrl+A goes out only when the
+offering the field after the selection is gone; not when it holds a new
+selection the user made meanwhile. Right goes to the captured window also
+when the focus moved on, so a field that keeps its selection without focus is
+not left fully selected. The clipboard is put back only after all this, so a
+first copy that lands late does not stay on it. Ctrl+A goes out only when the
 window is still the one captured from, and the text counts only when it still
 is afterwards. The session marks it `whole`; insert presses Ctrl+A again,
 reads the field the same way and pastes only when it still holds the text
