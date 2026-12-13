@@ -570,7 +570,11 @@ Rules carried over from OmaPen, each learned the hard way there:
 - Never pass captured text as a command-line argument; it shows in `/proc`.
   Use files and stdin.
 - Before pasting, focus the recorded window address (`hl.dsp.focus`), wait
-  ~250 ms, paste, wait ~400 ms, then restore the clipboard.
+  ~250 ms, paste, wait ~400 ms, then restore the clipboard. Every synthetic
+  key names that window (`send_key_state`'s `window`), so a focus change
+  between the check and the key does not hand it to another app; the
+  compositor gives that window the key and puts the focus back (security
+  review of 0.3.0).
 - Undo in the application brings the original back; AI Edit keeps nothing.
 
 ### Config

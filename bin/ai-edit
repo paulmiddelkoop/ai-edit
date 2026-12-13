@@ -83,27 +83,34 @@ window_kind() {
 
 # The compositor sends the chord with exactly these modifiers, whatever is
 # still physically held from the keybinding. Down and up are split because a
-# single send_shortcut can leave the synthetic key stuck.
+# single send_shortcut can leave the synthetic key stuck. Each goes to the
+# window at <address>, also when another one took the focus meanwhile (the
+# compositor sends it the key and puts the focus back); between two XWayland
+# windows it goes to the focused one. hyprctl reports a window it cannot find
+# with status 0, so only its "ok" counts.
 send_chord() {
-  local mods="$1" key="$2" status=0
-  hyprctl dispatch "hl.dsp.send_key_state({ mods = '$mods', key = '$key', state = 'down' })" >/dev/null || status=1
-  sleep 0.05
-  hyprctl dispatch "hl.dsp.send_key_state({ mods = '$mods', key = '$key', state = 'up' })" >/dev/null || status=1
+  local mods="$1" key="$2" address="$3" state status=0
+  [[ $address =~ ^0x[0-9a-f]+$ ]] || return 1
+  for state in down up; do
+    [[ $state == up ]] && sleep 0.05
+    [[ $(hyprctl dispatch "hl.dsp.send_key_state({ mods = '$mods', key = '$key', state = '$state', window = 'address:$address' })" 2>&1) == ok ]] ||
+      status=1
+  done
   return $status
 }
 
 # Terminals copy and paste on Ctrl+Insert and Shift+Insert: Ctrl+C is an
 # interrupt there. Omarchy configures every terminal it ships that way.
 press() {
-  local action="$1" kind="$2"
+  local action="$1" kind="$2" address="$3"
   case "$kind:$action" in
-    terminal:copy) send_chord CTRL Insert ;;
-    terminal:paste) send_chord SHIFT Insert ;;
+    terminal:copy) send_chord CTRL Insert "$address" ;;
+    terminal:paste) send_chord SHIFT Insert "$address" ;;
     terminal:select-all | terminal:deselect) return 1 ;;
-    *:copy) send_chord CTRL C ;;
-    *:paste) send_chord CTRL V ;;
-    *:select-all) send_chord CTRL A ;;
-    *:deselect) send_chord '' Right ;;
+    *:copy) send_chord CTRL C "$address" ;;
+    *:paste) send_chord CTRL V "$address" ;;
+    *:select-all) send_chord CTRL A "$address" ;;
+    *:deselect) send_chord '' Right "$address" ;;
   esac
 }
 
@@ -252,7 +259,7 @@ await_copy() {
 # that wait is what opening an empty field costs.
 copy_selection() {
   : >"$CAPTURE"
-  press copy "$1"
+  press copy "$1" "$2"
   await_copy "$CAPTURE"
 }
 
@@ -290,9 +297,9 @@ select_field() {
   trap 'restore_clipboard --primary' EXIT
   if mark_clipboard --primary && still_active "$address" && [[ $(focused_input "$class") == yes ]]; then
     # A Ctrl+A that failed halfway may still have selected the field.
-    press select-all "$kind" && await_copy "$CAPTURE" --primary
+    press select-all "$kind" "$address" && await_copy "$CAPTURE" --primary
     status=$?
-    still_active "$address" && press deselect "$kind"
+    still_active "$address" && press deselect "$kind" "$address"
   fi
   restore_clipboard --primary
   trap - EXIT
@@ -340,7 +347,7 @@ capture() {
     editable=$(focused_input "$class")
     trap restore_clipboard EXIT
     if mark_clipboard; then
-      copy_selection "$kind"
+      copy_selection "$kind" "$address"
       copied=$?
     fi
     restore_clipboard
@@ -459,8 +466,8 @@ insert() {
     save_clipboard --primary || give_up_insert "The text field could not be checked."
     field_unchanged "$kind" "$address" || give_up_insert "The text field changed since AI Edit took it."
   fi
-  if ! press paste "$kind"; then
-    [[ $whole == true ]] && press deselect "$kind"
+  if ! press paste "$kind" "$address"; then
+    [[ $whole == true ]] && press deselect "$kind" "$address"
     give_up_insert "The paste key could not be sent."
   fi
   # The paste is the app's own asynchronous read, with no event to wait for.
@@ -486,14 +493,14 @@ give_up_insert() {
 field_unchanged() {
   local kind="$1" address="$2" field=$STATE_DIR/field.txt status
   mark_clipboard --primary && still_active "$address" || return 1
-  press select-all "$kind" && await_copy "$field" --primary
+  press select-all "$kind" "$address" && await_copy "$field" --primary
   status=$?
   if ((status == 0)) && still_active "$address" && jq -j '.text' "$SESSION" | cmp -s - "$field"; then
     rm -f "$field"
     return 0
   fi
   rm -f "$field"
-  still_active "$address" && press deselect "$kind"
+  still_active "$address" && press deselect "$kind" "$address"
   return 1
 }
 
@@ -666,6 +673,20 @@ selftest() {
   check "no window" kind_of '{}' none
   check "no hyprland" kind_of '' none
 
+  bound_keys() (
+    sleep() { :; }
+    hyprctl() { echo "$2" >>"$STATE_DIR/dispatched"; echo "$answer"; }
+    : >"$STATE_DIR/dispatched"
+    answer=ok
+    send_chord CTRL V 0xbeef || exit 1
+    [[ $(grep -c "key = 'V', state = '[a-z]*', window = 'address:0xbeef'" "$STATE_DIR/dispatched") == 2 ]] || exit 1
+    answer="warning: send_key_state: window not found"
+    ! send_chord CTRL V 0xbeef || exit 1
+    : >"$STATE_DIR/dispatched"
+    ! send_chord CTRL V "0xbeef' })" && [[ ! -s $STATE_DIR/dispatched ]]
+  )
+  check "keys go to the captured window, and a window not found is a failure" bound_keys
+
   # A copy that reaches the clipboard a little late still counts, with one
   # press, and an empty clipboard ends the wait instead of spinning.
   late_copy() (
@@ -678,14 +699,14 @@ selftest() {
       [[ $1 == --list-types ]] && printf 'text/plain;charset=utf-8\n' || printf 'landed'
     }
     : >"$STATE_DIR/polls"
-    copy_selection terminal && [[ $(<"$CAPTURE") == landed && $chords == "copy:terminal " ]]
+    copy_selection terminal 0xbeef && [[ $(<"$CAPTURE") == landed && $chords == "copy:terminal " ]]
   )
   check "copy waits for a late clipboard" late_copy
   gives_up() (
     COPY_WAIT_MS=100
     press() { :; }
     wl-paste() { return 1; }
-    ! copy_selection wayland
+    ! copy_selection wayland 0xbeef
   )
   check "copy gives up" gives_up
   mark_left() (
@@ -693,14 +714,14 @@ selftest() {
     press() { :; }
     CLIPBOARD_MARK=mark
     wl-paste() { [[ $1 == --list-types ]] && printf 'text/plain;charset=utf-8\n' || printf mark; }
-    ! copy_selection wayland && [[ ! -s $CAPTURE ]]
+    ! copy_selection wayland 0xbeef && [[ ! -s $CAPTURE ]]
   )
   check "the mark left on the clipboard is no selection" mark_left
   image_only() (
     COPY_WAIT_MS=100
     press() { :; }
     wl-paste() { [[ $1 == --list-types ]] && printf 'image/png\n' || printf 'PNG'; }
-    ! copy_selection wayland
+    ! copy_selection wayland 0xbeef
   )
   check "an image is not a selection" image_only
   unreadable_clipboard() (
@@ -724,7 +745,7 @@ selftest() {
   cut_off() (
     press() { :; }
     wl-paste() { [[ $1 == --list-types ]] && printf 'text/plain;charset=utf-8\n' || { printf 'part'; return 124; }; }
-    copy_selection wayland
+    copy_selection wayland 0xbeef
     [[ $? == 3 && $(<"$CAPTURE") == part ]]
   )
   check "a copy that was cut off is not a selection" cut_off
@@ -732,7 +753,7 @@ selftest() {
     MAX_TEXT=8
     press() { :; }
     wl-paste() { [[ $1 == --list-types ]] && printf 'text/plain;charset=utf-8\n' || yes; }
-    copy_selection wayland
+    copy_selection wayland 0xbeef
     [[ $? == 2 && $(stat -c %s "$CAPTURE") == 8 ]]
   )
   check "a selection too large to rewrite is not read without end" too_large
