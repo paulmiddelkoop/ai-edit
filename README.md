@@ -53,7 +53,8 @@ as long as it runs `ai-edit open`.
 
 **Try it:** type a sentence in a text field, press **Super+E**, then **f** to
 fix it. Review the changes and press **Enter**. With nothing selected, AI Edit
-takes the whole field.
+takes the whole field; it tells a text field through fcitx5, which Omarchy
+runs. If it opens empty, press Esc, select the text and try again.
 
 ### Remove
 
