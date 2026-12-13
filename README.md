@@ -183,10 +183,12 @@ that lets only the rewrite instruction and your text out, without tools,
 whatever provider the model is from.
 
 Locally, text stays in your private runtime directory, never in command-line
-arguments or AI Edit logs. AI Edit restores the clipboard after capturing
-and pasting, and marks pasted results as sensitive so Omarchy's clipboard
-history skips them. Choosing **Copy** deliberately puts the result on your
-clipboard.
+arguments or AI Edit logs. AI Edit captures a selection by copying it, so it
+appears in Omarchy's clipboard history as a Ctrl+C would; a whole field,
+taken when nothing is selected, is read without copying and stays out of
+the history. AI Edit restores the clipboard after capturing and pasting, and
+marks pasted results as sensitive so the clipboard history skips them.
+Choosing **Copy** deliberately puts the result on your clipboard.
 
 ## Under the hood
 

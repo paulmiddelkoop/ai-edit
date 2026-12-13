@@ -565,7 +565,8 @@ Rules carried over from OmaPen, each learned the hard way there:
   MIME type, never through a bash variable (NUL bytes in images).
 - Never read PRIMARY as a fallback: it holds the last selection made anywhere.
   Nothing copied means nothing selected: open the overlay with an empty field
-  to type into (compose mode).
+  to type into (compose mode). The one read of PRIMARY is the whole field
+  (below), right after AI Edit marks it and presses Ctrl+A itself.
 - Never pass captured text as a command-line argument; it shows in `/proc`.
   Use files and stdin.
 - Before pasting, focus the recorded window address (`hl.dsp.focus`), wait
@@ -666,20 +667,42 @@ text field, for Wayland and X11 clients alike, and its DebugInfo marks the
 focused one (`focus:1`); selected page text has none. Measured in Chromium
 on Wayland and XWayland, with and without Chromium's IME flag. Capture
 records the answer, and when it is "no" Enter copies; without fcitx5 the
-answer is unknown and AI Edit pastes as before. Twice now the very first copy
+answer is unknown and AI Edit pastes as before. The focused context counts
+only when its program is the active window's class, as fcitx5 names a
+Wayland client's context after its app id: a D-Bus client (the Qt and GTK
+input modules, the shell itself) names its own, which any process on the
+session bus can choose, and the shell's own context was seen with `focus:1`
+while another window was active (December 13, 2026). A focused context of
+another program makes the answer unknown (marketplace security review of
+0.3.0). Twice now the very first copy
 in a freshly opened Chromium window caught nothing; repeated in the same
 window it worked every time (0.13 s).
 
 Paul often pressed Ctrl+A before the AI Edit key to rewrite a whole message.
 Now capture does that itself when nothing is selected and fcitx5 reports a
-focused text field: it presses Ctrl+A and copies again, which costs one more
-copy wait. Never in a terminal (Ctrl+A is the start of the line there), and
-never with the answer "no" or unknown: on a web page Ctrl+A selects the page,
-so that stays compose. Right then undoes the selection, so Esc does not leave
-the whole draft selected for the next keystroke to replace; the session marks
-it `whole`, and insert presses Ctrl+A again before the paste. Ctrl+A goes out
-only when the window is still the one captured from and the clipboard was
-marked again: a late first copy would otherwise pass for the whole field.
+focused text field of the active window, which costs one more copy wait.
+Never in a terminal (Ctrl+A is the start of the line there), and never with
+the answer "no" or unknown: on a web page Ctrl+A selects the page, so that
+stays compose. The field is not copied: Ctrl+A makes the app offer it as the
+primary selection (Qt, GTK, Chromium and Firefox all do on a keyboard
+selection), and capture reads it there, after marking the primary selection
+the way it marks the clipboard. A copy would put a draft the user never
+selected into Omarchy's clipboard history, also after Esc (see below); the
+history does not watch the primary selection. Right then undoes the
+selection, so Esc does not leave the whole draft selected for the next
+keystroke to replace, and the primary selection is put back, since Qt keeps
+offering the field after the selection is gone. Ctrl+A goes out only when the
+window is still the one captured from, and the text counts only when it still
+is afterwards. The session marks it `whole`; insert presses Ctrl+A again,
+reads the field the same way and pastes only when it still holds the text
+AI Edit took, so another field, tab or draft in the same window is not
+overwritten; otherwise the result stays on the clipboard with a
+notification.
+
+A missed first copy with a sentence selected (above: the first copy in a
+fresh Chromium window) still takes the whole field. That is left: the
+overlay shows the text it took before any action runs, so a whole field
+where a sentence was meant is visible before anything is sent or pasted.
 
 As built: letters act while the action list has the keyboard; Tab moves into
 the text field and back (Enter there is a new line, as in any text field;
@@ -709,10 +732,20 @@ still serves itself: avoiding that means handling selection outside Qt, and
 every text field in the shell, Omarchy's own `TextField` included, shares
 it, so it belongs in Qt rather than in a plugin. Capture and
 the clipboard it saves and restores are bounded the same way (4 MiB of text,
-64 MiB saved). A capture that is too large or cut off is not used, but
-Omarchy's history watcher may still have the whole copy: its entry is
-removed by the start of its text. (Found in the marketplace review of 0.2.0,
-Qt 6.11/6.12.)
+64 MiB saved). A capture that is too large or cut off is not used. (Found in
+the marketplace review of 0.2.0, Qt 6.11/6.12.)
+
+The copy of a selection is an ordinary copy, so Omarchy's clipboard history
+records it as it would a Ctrl+C. Up to 0.3.0 capture then removed that entry
+from `clipboard-history.json`, but the history (Omarchy 4.6.1,
+`shell/plugins/clipboard/Clipboard.qml`) keeps its entries in memory and is
+the sole writer of that file, so the next copy wrote the entry back, and it
+stayed in the clipboard menu throughout. The history offers no way to remove
+an entry from outside, and a copy cannot be marked sensitive by anyone but
+the app that makes it, so the removal is gone and the README says that a
+selection lands in the history. The whole field, which the user did not
+select, goes through the primary selection instead (above). (Found in the
+security review of 0.3.0, December 13, 2026.)
 
 The diff is computed by `bin/ai-edit diff` (Python `difflib` on words with
 whitespace tokens kept) and written as `diff.json`, a list of
