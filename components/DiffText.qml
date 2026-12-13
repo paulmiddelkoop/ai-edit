@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 
 // Renders the segments from `ai-edit diff`: deletions struck through in red,
 // insertions in green, line breaks and runs of spaces kept. With
@@ -8,7 +9,7 @@ import qs.Commons
 Text {
   property var segments: []
   property bool resultOnly: false
-  property color deletedColor: Color.urgent
+  property color deletedColor: Commons.Color.urgent
   property color insertedColor: "#a6e3a1"
 
   textFormat: Text.RichText

@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 BorderSurface {
@@ -9,9 +10,9 @@ BorderSurface {
   property string label: ""
   property bool direct: false
   property bool selected: false
-  property color foreground: Color.foreground
-  property color selectedBackground: Color.menu.selectedBackground
-  property color selectedText: Color.menu.selectedText
+  property color foreground: Commons.Color.foreground
+  property color selectedBackground: Commons.Color.menu.selectedBackground
+  property color selectedText: Commons.Color.menu.selectedText
   property var selectedBorderSpec: Border.none()
   property string fontFamily: Style.font.menuFamily
 

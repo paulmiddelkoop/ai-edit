@@ -3,6 +3,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "components"
 
@@ -61,12 +62,12 @@ Item {
   property string errorText: ""
   property int runId: 0
 
-  property color background: Color.menu.background
-  property color foreground: Color.menu.text
-  property color border: Color.menu.border
+  property color background: Commons.Color.menu.background
+  property color foreground: Commons.Color.menu.text
+  property color border: Commons.Color.menu.border
   property var borderSpec: Border.surfaceSpec("menu", "border", border, Math.max(1, Style.space(2)))
-  property color scrim: Color.menu.scrim
-  property color accent: Color.accent
+  property color scrim: Commons.Color.menu.scrim
+  property color accent: Commons.Color.accent
   property color inserted: "#a6e3a1"
   readonly property int cornerRadius: Style.cornerRadius
   property string fontFamily: Style.font.menuFamily
@@ -75,9 +76,9 @@ Item {
   property int headerHeight: Math.max(Style.space(34), Style.font.title + Style.spacing.controlPaddingY * 2)
   property int cardWidth: Math.min(Style.space(config.width || 560), panel.width - Style.gapsOut * 2)
   property int textMaxHeight: Math.round(panel.height * 0.4)
-  property color selectedBackground: Color.menu.selectedBackground
-  property color selectedText: Color.menu.selectedText
-  property var selectedBorderSpec: Border.surfaceSpec("menu", "selected-border", Color.menu.selectedBorder, 0)
+  property color selectedBackground: Commons.Color.menu.selectedBackground
+  property color selectedText: Commons.Color.menu.selectedText
+  property var selectedBorderSpec: Border.surfaceSpec("menu", "selected-border", Commons.Color.menu.selectedBorder, 0)
   readonly property int actionRowHeight: Math.max(Style.space(50), Style.font.body + Style.spacing.rowPaddingX * 2)
   readonly property int actionRowPeek: Math.round(root.actionRowHeight * 0.55)
 
@@ -639,7 +640,7 @@ Item {
   // The shell's palette has no green; the theme's own colors file does.
   FileView {
     id: themeColors
-    path: Color.currentThemePath + "/colors.toml"
+    path: Commons.Color.currentThemePath + "/colors.toml"
     printErrors: false
     onLoaded: {
       var raw = text()
@@ -764,7 +765,7 @@ Item {
           Rectangle {
             width: Math.max(2, Style.space(2))
             height: parent.height
-            color: root.mode === "error" ? Color.urgent : root.accent
+            color: root.mode === "error" ? Commons.Color.urgent : root.accent
             opacity: editor.activeFocus || root.mode !== "pick" ? 0.9 : 0.45
           }
 
@@ -848,7 +849,7 @@ Item {
                 width: parent.width
                 textFormat: Text.PlainText
                 text: root.errorText
-                color: Color.urgent
+                color: Commons.Color.urgent
                 wrapMode: Text.Wrap
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.title
@@ -882,8 +883,8 @@ Item {
           rightPadding: Style.spacing.controlPaddingX
           topPadding: Style.spacing.inputPaddingY
           bottomPadding: Style.spacing.inputPaddingY
-          borderSpec: Border.controlSpec(promptField.activeFocus ? "focus" : "normal", Color.foreground, Color.accent)
-          color: Style.controlFill(promptField.activeFocus, false, Color.foreground, Color.accent)
+          borderSpec: Border.controlSpec(promptField.activeFocus ? "focus" : "normal", Commons.Color.foreground, Commons.Color.accent)
+          color: Style.controlFill(promptField.activeFocus, false, Commons.Color.foreground, Commons.Color.accent)
           radius: Style.cornerRadius
 
           Text {
@@ -893,7 +894,7 @@ Item {
             visible: promptField.text === "" && promptField.preeditText === ""
             textFormat: Text.PlainText
             text: "Tell AI Edit what to do with the text"
-            color: Qt.darker(Color.foreground, 1.6)
+            color: Qt.darker(Commons.Color.foreground, 1.6)
             elide: Text.ElideRight
             font: promptField.font
           }
@@ -921,9 +922,9 @@ Item {
               width: promptScroll.width
               textFormat: TextEdit.PlainText
               wrapMode: TextEdit.Wrap
-              color: Color.foreground
-              selectionColor: Style.selectionFillFor(Color.foreground, Color.accent)
-              selectedTextColor: Color.foreground
+              color: Commons.Color.foreground
+              selectionColor: Style.selectionFillFor(Commons.Color.foreground, Commons.Color.accent)
+              selectedTextColor: Commons.Color.foreground
               font.family: root.fontFamily
               font.pixelSize: Style.font.title
               onCursorRectangleChanged: promptScroll.ensureVisible(cursorRectangle)
